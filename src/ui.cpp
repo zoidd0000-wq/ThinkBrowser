@@ -375,6 +375,12 @@ void StepTabAnimations(AppState& s, float dt) {
             vis.glow = 0.0f;
             vis.init = true;
         } else if (!s.drag.dropping || tab.id != s.drag.tabId) {
+            if (s.draggingSplitter || s.sidebarAnimating) {
+                vis.x = tx;
+                vis.w = tw;
+                vis.vx = 0.0f;
+                vis.vw = 0.0f;
+            }
             StepSpring(vis.x, vis.vx, tx, 28.0f, 0.88f, dt);
             StepSpring(vis.y, vis.vy, ty, 28.0f, 0.88f, dt);
             StepSpring(vis.w, vis.vw, tw, 28.0f, 0.88f, dt);
@@ -539,6 +545,11 @@ void RenderUI(AppState& s) {
                     sr.x = vit->second.x;
                     sr.y = vit->second.y;
                     sr.w = std::max(24.0f, vit->second.w);
+                    RectF want = GetTopAppSlotRect(dl, topSlot - 1);
+                    if (!s.drag.dropping &&
+                        (std::fabs(vit->second.x - want.x) > 0.06f || std::fabs(vit->second.w - want.w) > 0.06f)) {
+                        s.tabAnimActive = true;
+                    }
                 }
                 s.tabRects[i] = sr;
 

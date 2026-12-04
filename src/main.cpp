@@ -128,7 +128,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
                 state.needsRedraw = true;
             }
 
-            if (state.tabAnimActive || state.drag.active || state.drag.dropping) {
+            if (state.tabAnimActive || state.sidebarAnimating || state.draggingSplitter || state.drag.active || state.drag.dropping) {
                 StepTabAnimations(state, float(dt));
                 state.needsRedraw = true;
             }
