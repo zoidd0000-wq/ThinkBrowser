@@ -24,4 +24,4 @@ Work in progress
 Windows 10 and 11. The WebView2 runtime is required, and it is already included with modern versions of Windows.
 
 ## Home Page
-![Home Page](https://media.discordapp.net/attachments/1576582568688492807/1578383813187473529/image.png?ex=6b13fffa&is=6b12ae7a&hm=3b04215ea74ea822fba5e0325d02b800a6a8edc4ee3e0d4d479351c2debddab6&format=webp&quality=lossless)
+![Home Page](https://raw.githubusercontent.com/zoidd0000-wq/ThinkBrowser/refs/heads/main/screenshots/homepage.png)
