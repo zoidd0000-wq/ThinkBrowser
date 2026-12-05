@@ -63,6 +63,22 @@ void DrawAddressSelection(AppState& s, float boxY, float boxH, float clipX, floa
     s.gfx.PopClip();
 }
 
+uint32_t FadeColor(uint32_t c, float k) {
+    float a = float((c >> 24) & 0xFF) * std::clamp(k, 0.0f, 1.0f);
+    return (c & 0x00FFFFFFu) | (uint32_t(std::roundf(a)) << 24);
+}
+
+constexpr float kClearDur = 0.36f;
+
+float ClearExitProgress(const AppState& s, int regIdx, int regTotal) {
+    if (!s.clearing) return 0.0f;
+    float stagger = std::min(0.03f, 0.12f / float(std::max(1, regTotal - 1)));
+    float local = (s.clearT * kClearDur - float(regIdx) * stagger) / 0.22f;
+    local = std::clamp(local, 0.0f, 1.0f);
+    float u = 1.0f - local;
+    return 1.0f - u * u * u;
+}
+
 void DrawTabFaviconOrFallback(AppState& s, const BrowserTab& tab, float x, float y, float size,
                               float radius, uint32_t fallbackCol, uint8_t alpha = 255) {
     if (alpha == 0) return;
@@ -76,6 +92,55 @@ void DrawTabFaviconOrFallback(AppState& s, const BrowserTab& tab, float x, float
     }
 }
 
+}
+
+void StepClearAnim(AppState& s, float dt) {
+    s.clearSpeed *= std::exp(-dt * 10.0f);
+    if (s.clearInZone) {
+        s.clearLeaveT = 0.0f;
+        s.clearDwell += dt;
+        if (!s.clearRevealed) {
+            float rel = s.clearZone.w > 1.0f
+                ? std::clamp((s.mouseX - s.clearZone.x) / s.clearZone.w, 0.0f, 1.0f)
+                : 0.0f;
+            float sm = std::clamp((rel - 0.45f) / 0.45f, 0.0f, 1.0f);
+            sm = sm * sm * (3.0f - 2.0f * sm);
+            float weight = 1.0f + 1.5f * sm;
+            float v = s.clearSpeed / 160.0f;
+            float gain = 1.0f / (1.0f + v * v);
+            s.clearIntent += dt * gain * weight;
+            if (s.clearIntent >= 0.16f || s.clearDwell >= 0.45f) s.clearRevealed = true;
+        }
+    } else {
+        s.clearDwell = 0.0f;
+        if (s.clearRevealed) {
+            s.clearLeaveT += dt;
+            if (s.clearLeaveT > 0.10f && !s.clearing) {
+                s.clearRevealed = false;
+                s.clearIntent = 0.0f;
+                s.clearLeaveT = 0.0f;
+            }
+        } else {
+            s.clearIntent = std::max(0.0f, s.clearIntent - dt * 3.0f);
+        }
+    }
+    float target = (s.clearRevealed || s.clearing) ? 1.0f : 0.0f;
+    float k = 1.0f - std::exp(-dt * 20.0f);
+    s.clearHoverT += (target - s.clearHoverT) * k;
+    if (std::fabs(target - s.clearHoverT) < 0.004f) s.clearHoverT = target;
+    bool active = (s.clearHoverT != target);
+    if (s.clearing) {
+        s.clearT += dt / kClearDur;
+        if (s.clearT >= 1.0f) {
+            s.clearing = false;
+            s.clearT = 0.0f;
+            ClearRegularTabs(s);
+        } else {
+            active = true;
+        }
+    }
+    s.clearAnimActive = active;
+    s.needsRedraw = true;
 }
 
 float MaxSidebarW(float winW) {
@@ -505,13 +570,17 @@ void RenderUI(AppState& s) {
 
     s.tabRects.assign(s.tabs.size(), {});
     s.tabCloseRects.assign(s.tabs.size(), {});
+    s.btnClear = {};
+    s.clearZone = {};
+    s.clearHoverTarget = s.clearing || s.clearRevealed;
+    s.clearInZone = false;
     if (s.sidebarW > kSidebarCollapsedW + 2.0f) {
         uint64_t dragExclude = s.drag.active ? s.drag.tabId : 0;
         int otherTop = CountTopApps(s, dragExclude);
         int dockSlots = otherTop + ((s.drag.active && s.drag.inDock) ? 1 : 0);
         DockLayout dl = ComputeDockLayout(s, dockSlots);
 
-        bool allowHover = !s.draggingSplitter && !s.drag.active &&
+        bool allowHover = !s.draggingSplitter && !s.drag.active && !s.clearing &&
                           s.mouseX < s.sidebarW - 5.0f &&
                           s.mouseY >= kTopbarH && s.mouseY <= h - kSidebarBottomPad;
 
@@ -572,7 +641,72 @@ void RenderUI(AppState& s) {
 
             if (s.dockAnimH > 18.0f) {
                 float divY = dl.regStartY - 11.0f;
-                s.gfx.DrawLine(dl.dockX, divY, dl.dockX + dl.dockW, divY, 1.0f, HexRGBA(0x202023, 255));
+                float lineX0 = dl.dockX;
+                float lineX1 = dl.dockX + dl.dockW;
+                bool clearAvail = CountRegularTabs(s) > 0 && !s.drag.active && !s.drag.dropping &&
+                                  !s.draggingSplitter && !s.sidebarAnimating &&
+                                  s.dockAnimH >= dl.targetDockH - 1.0f;
+                float labelSz = 11.5f;
+                float iconSz = 12.0f;
+                float textW = s.gfx.MeasureTextWidth(L"Clear", labelSz, FontWeight::Regular);
+                float iconGap = 4.5f;
+                float lineGap = 6.0f;
+                float clearW = iconSz + iconGap + textW;
+                float hitH = 20.0f;
+                if (clearAvail) {
+                    s.clearZone = {lineX0, divY - 10.0f, dl.dockW, 20.0f};
+                    float zp = s.clearRevealed ? 4.0f : 0.0f;
+                    RectF zt = {s.clearZone.x, s.clearZone.y - zp, s.clearZone.w, s.clearZone.h + zp * 2.0f};
+                    s.clearInZone = zt.Contains(s.mouseX, s.mouseY) && s.mouseX < s.sidebarW - 5.0f;
+                }
+                float e = std::clamp(s.clearHoverT, 0.0f, 1.0f);
+                RectF pr = {lineX1 - clearW - lineGap, divY - hitH * 0.5f, clearW + lineGap, hitH};
+                bool ph = clearAvail && !s.clearing && e > 0.4f &&
+                          s.mouseX < s.sidebarW - 5.0f && pr.Contains(s.mouseX, s.mouseY);
+                float lineEnd = lineX1 - (clearW + lineGap) * e;
+                uint32_t lineCol = ph ? HexRGBA(0x323238, 255) : HexRGBA(0x202023, 255);
+                s.gfx.DrawLine(lineX0, divY, lineEnd, divY, 1.0f, lineCol);
+
+                if (s.clearing) {
+                    float ct = std::clamp(s.clearT, 0.0f, 1.0f);
+                    float te = 1.0f - (1.0f - ct) * (1.0f - ct);
+                    float segLen = 46.0f;
+                    float pos = lineX1 - (lineX1 - lineX0 + segLen) * te;
+                    float sx0 = std::max(lineX0, pos);
+                    float sx1 = std::min(lineEnd, pos + segLen);
+                    float fade = std::sin(ct * 3.14159265f);
+                    if (sx1 > sx0 + 0.5f && fade > 0.01f) {
+                        s.gfx.DrawLine(sx0, divY, sx1, divY, 1.0f, HexRGBA(0x56565E, uint8_t(std::roundf(fade * 255.0f))));
+                    }
+                }
+
+                float contentX = lineEnd + lineGap;
+                if (contentX < lineX1 - 0.25f) {
+                    uint32_t col = s.clearing ? HexRGBA(0xE8E8EC, 255)
+                                 : ph ? HexRGBA(0xC8C8CE, 255)
+                                      : HexRGBA(0x626268, 255);
+                    float arrowDy = 0.0f;
+                    float arrowA = 1.0f;
+                    if (s.clearing) {
+                        float ct = std::clamp(s.clearT, 0.0f, 1.0f);
+                        if (ct < 0.5f) {
+                            float u = ct / 0.5f;
+                            arrowDy = 11.0f * u * u;
+                            arrowA = 1.0f - u;
+                        } else {
+                            float u = (ct - 0.5f) / 0.5f;
+                            float iu = 1.0f - u;
+                            arrowDy = -11.0f * iu * iu;
+                            arrowA = u;
+                        }
+                    }
+                    s.gfx.PushClip(lineX0, divY - hitH * 0.5f, dl.dockW, hitH);
+                    s.gfx.DrawSvg(kSvgClear, 24.0f, contentX, divY - iconSz * 0.5f + arrowDy, iconSz, 1.45f, FadeColor(col, arrowA));
+                    s.gfx.DrawText(L"Clear", contentX + iconSz + iconGap, divY - hitH * 0.5f, 10000.0f, hitH,
+                                   labelSz, col, FontWeight::Regular);
+                    s.gfx.PopClip();
+                    if (clearAvail && e > 0.6f) s.btnClear = pr;
+                }
             }
             s.gfx.PopClip();
         }
@@ -622,24 +756,29 @@ void RenderUI(AppState& s) {
             }
         }
 
+        float pillFx = 1.0f;
+        if (s.clearing && s.activeTab >= 0 && s.activeTab < int(s.tabs.size()) && !s.tabs[s.activeTab].isTopApp) {
+            pillFx = 1.0f - ClearExitProgress(s, std::max(0, s.activeTab - CountTopApps(s)), regCount);
+        }
+        float pillX = tabX - 16.0f * (1.0f - pillFx);
         if (s.tabPillAlpha > 0.01f) {
-            uint8_t pillA = uint8_t(std::roundf(s.tabPillAlpha * 255.0f));
+            uint8_t pillA = uint8_t(std::roundf(s.tabPillAlpha * pillFx * 255.0f));
             if (s.tabPillMode == PillAnimMode::FarJump) {
                 float t = s.tabPillAnimT;
                 float ghostFade = std::clamp(1.0f - t / 0.45f, 0.0f, 1.0f);
                 ghostFade *= ghostFade;
                 if (ghostFade > 0.01f) {
                     float gy = baseTabY + s.tabPillGhostY + s.tabPillGhostDir * 14.0f * (1.0f - ghostFade);
-                    s.gfx.DrawSquircle(tabX, gy, tabW, kTabH, 11.5f,
+                    s.gfx.DrawSquircle(pillX, gy, tabW, kTabH, 11.5f,
                                        HexRGBA(0x262626, uint8_t(ghostFade * pillA)));
                 }
                 float inFade = std::clamp(t / 0.55f, 0.0f, 1.0f);
                 float inv = 1.0f - inFade;
                 inFade = 1.0f - inv * inv;
-                s.gfx.DrawSquircle(tabX, baseTabY + s.tabPillY, tabW, kTabH, 11.5f,
+                s.gfx.DrawSquircle(pillX, baseTabY + s.tabPillY, tabW, kTabH, 11.5f,
                                    HexRGBA(0x262626, uint8_t(inFade * pillA)));
             } else {
-                s.gfx.DrawSquircle(tabX, baseTabY + s.tabPillY, tabW, kTabH, 11.5f,
+                s.gfx.DrawSquircle(pillX, baseTabY + s.tabPillY, tabW, kTabH, 11.5f,
                                    HexRGBA(0x262626, pillA));
             }
         }
@@ -650,7 +789,12 @@ void RenderUI(AppState& s) {
             if (tab.isTopApp) continue;
             if ((s.drag.active || s.drag.dropping) && tab.id == s.drag.tabId) continue;
 
-            const RectF& tr = s.tabRects[i];
+            int regIdxFx = std::max(0, i - topCountAll);
+            float ex = ClearExitProgress(s, regIdxFx, regCount);
+            float fa = 1.0f - ex;
+            if (fa <= 0.01f) continue;
+            RectF tr = s.tabRects[i];
+            tr.x -= 16.0f * ex;
             if (tr.y + tr.h < regClipTop || tr.y > h - kSidebarBottomPad) continue;
 
             bool isAct = (i == s.activeTab);
@@ -667,7 +811,7 @@ void RenderUI(AppState& s) {
             }
 
             uint32_t baseCol = isHov ? HexRGBA(0xCCCCCC, 255) : HexRGBA(0x8E8E8E, 255);
-            uint32_t textCol = LerpColor(baseCol, HexRGBA(0xF2F2F2, 255), prox);
+            uint32_t textCol = FadeColor(LerpColor(baseCol, HexRGBA(0xF2F2F2, 255), prox), fa);
 
             float textX = tr.x + 14.0f;
             if (tab.loaded) {
@@ -675,7 +819,8 @@ void RenderUI(AppState& s) {
                 float iconX = tr.x + 11.0f;
                 float iconY = tr.y + (tr.h - iconSize) * 0.5f;
                 DrawTabFaviconOrFallback(s, tab, iconX, iconY, iconSize, 4.0f,
-                                         LerpColor(HexRGBA(0x666666, 255), HexRGBA(0xB0B0B0, 255), prox));
+                                         LerpColor(HexRGBA(0x666666, 255), HexRGBA(0xB0B0B0, 255), prox),
+                                         uint8_t(std::roundf(fa * 255.0f)));
                 textX = tr.x + 35.0f;
             }
 
@@ -686,16 +831,22 @@ void RenderUI(AppState& s) {
                            13.5f, textCol, (isAct || prox > 0.5f) ? FontWeight::Medium : FontWeight::Regular);
             s.gfx.PopClip();
 
-            const RectF& cr = s.tabCloseRects[i];
+            RectF cr = s.tabCloseRects[i];
+            cr.x -= 16.0f * ex;
             if (isHov || (isAct && s.tabs.size() > 1)) {
                 bool ch = allowHover && cr.Contains(s.mouseX, s.mouseY);
                 if (ch) s.gfx.DrawSquircle(cr.x, cr.y, cr.w, cr.h, 7.5f, HexRGBA(0x333333, 255));
                 s.gfx.DrawSvg(kSvgClose, 24.0f, cr.x + 5.0f, cr.y + 5.0f, 12.0f, 1.7f,
-                              ch ? HexRGBA(0xF2F2F2, 255) : HexRGBA(0x7A7A7A, 255));
+                              FadeColor(ch ? HexRGBA(0xF2F2F2, 255) : HexRGBA(0x7A7A7A, 255), fa));
             }
         }
 
-        float newY = baseTabY + float(regSlotsTotal) * kTabStep + 6.0f;
+        float clearEase = 0.0f;
+        if (s.clearing) {
+            float u = 1.0f - std::clamp(s.clearT, 0.0f, 1.0f);
+            clearEase = 1.0f - u * u * u;
+        }
+        float newY = baseTabY + float(regSlotsTotal) * (1.0f - clearEase) * kTabStep + 6.0f;
         s.btnNewTab = {tabX, newY, tabW, 28.0f};
         bool nh = allowHover && s.btnNewTab.Contains(s.mouseX, s.mouseY);
         if (nh) s.gfx.DrawSquircle(s.btnNewTab.x, s.btnNewTab.y, s.btnNewTab.w, s.btnNewTab.h, 9.5f, HexRGBA(0x1C1C1C, 255));
@@ -916,5 +1067,9 @@ void RenderUI(AppState& s) {
         s.gfx.DrawSquircle(0.0f, 0.0f, w, h, 0.0f, 0, winStroke, 1.0f, 2.0f);
     }
 
+    bool clearWork = s.clearing || s.clearHoverT != (s.clearHoverTarget ? 1.0f : 0.0f) ||
+                     (s.clearInZone && !s.clearRevealed) ||
+                     (!s.clearInZone && (s.clearRevealed || s.clearIntent > 0.0f));
+    if (clearWork) s.clearAnimActive = true;
     s.gfx.EndFrame(true);
 }

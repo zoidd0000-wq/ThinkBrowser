@@ -13,6 +13,7 @@ void NotifyWebViewsMoved(AppState& s);
 void SwitchTab(AppState& s, int idx);
 void CreateNewTab(AppState& s);
 void CloseTab(AppState& s, int idx);
+void ClearRegularTabs(AppState& s);
 void NavigateCurrentTab(AppState& s, const std::wstring& raw);
 void OpenUrlInNewTab(AppState& s, const std::wstring& target);
 void GoBack(AppState& s);

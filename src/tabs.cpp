@@ -832,3 +832,11 @@ void NavigateCurrentTab(AppState& s, const std::wstring& raw) {
         CreateWebViewForTab(s, t.id);
     }
 }
+
+void ClearRegularTabs(AppState& s) {
+    if (CountTopApps(s) == 0) return;
+    for (int i = int(s.tabs.size()) - 1; i >= 0; --i) {
+        if (i < int(s.tabs.size()) && !s.tabs[i].isTopApp) CloseTab(s, i);
+    }
+    s.needsRedraw = true;
+}

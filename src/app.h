@@ -44,6 +44,8 @@ inline constexpr const char* kSvgReload = "M19.52 9.26 A8 8 0 1 0 17.66 17.66 M1
 inline constexpr const char* kSvgPlus = "M12 5 V19 M5 12 H19";
 inline constexpr const char* kSvgClose = "M7 7 L17 17 M17 7 L7 17";
 inline constexpr const char* kSvgBookmark = "M7 4 H17 A1 1 0 0 1 18 5 V20 L12 16 L6 20 V5 A1 1 0 0 1 7 4 Z";
+inline constexpr const char* kSvgClear =
+    "M12 5 V19 M6.5 13.5 L12 19 L17.5 13.5";
 inline constexpr const char* kSvgGlobe =
     "M12 2 A10 10 0 1 0 12 22 A10 10 0 1 0 12 2 Z "
     "M2 12 H22 M12 2 A4.5 10 0 0 1 12 22 A4.5 10 0 0 1 12 2 Z";
@@ -268,6 +270,20 @@ struct AppState {
     RectF btnForward = {};
     RectF btnReload = {};
     RectF btnNewTab = {};
+    RectF btnClear = {};
+    RectF clearZone = {};
+    float clearHoverT = 0.0f;
+    bool clearHoverTarget = false;
+    bool clearing = false;
+    float clearT = 0.0f;
+    bool clearAnimActive = false;
+    bool clearRevealed = false;
+    bool clearInZone = false;
+    float clearIntent = 0.0f;
+    float clearDwell = 0.0f;
+    float clearLeaveT = 0.0f;
+    float clearSpeed = 0.0f;
+    double clearLastMoveT = 0.0;
     RectF btnBookmark = {};
     RectF urlBox = {};
     std::vector<RectF> tabRects;

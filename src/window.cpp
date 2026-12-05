@@ -1,4 +1,5 @@
 #include "window.h"
+#include <chrono>
 #include "net.h"
 #include "tabs.h"
 #include "ui.h"
@@ -488,6 +489,19 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_MOUSEMOVE:
         if (s) {
             s->hoverCaption = 0;
+            {
+                float nx = GET_X_LPARAM(lParam) / s->dpiScale;
+                float ny = GET_Y_LPARAM(lParam) / s->dpiScale;
+                double nowT = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+                double gap = nowT - s->clearLastMoveT;
+                if (s->mouseX > -500.0f && gap > 0.0005) {
+                    float dist = std::hypot(nx - s->mouseX, ny - s->mouseY);
+                    float inst = float(dist / gap);
+                    float k = 1.0f - std::exp(-float(std::min(gap, 0.1)) * 18.0f);
+                    s->clearSpeed += (inst - s->clearSpeed) * k;
+                }
+                s->clearLastMoveT = nowT;
+            }
             s->mouseX = GET_X_LPARAM(lParam) / s->dpiScale;
             s->mouseY = GET_Y_LPARAM(lParam) / s->dpiScale;
             s->needsRedraw = true;
@@ -614,6 +628,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                         SetCapture(hwnd);
                         return 0;
                     }
+                }
+                if (!s->clearing && s->btnClear.Contains(s->mouseX, s->mouseY)) {
+                    s->clearing = true;
+                    s->clearT = 0.0f;
+                    s->clearHoverTarget = true;
+                    s->clearAnimActive = true;
+                    return 0;
                 }
                 if (s->btnNewTab.Contains(s->mouseX, s->mouseY)) {
                     CreateNewTab(*s);

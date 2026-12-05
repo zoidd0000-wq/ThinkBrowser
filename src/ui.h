@@ -21,5 +21,6 @@ void SyncCurrentDraft(AppState& s);
 void UpdateDragTarget(AppState& s);
 void CommitTabDrop(AppState& s);
 void StepTabAnimations(AppState& s, float dt);
+void StepClearAnim(AppState& s, float dt);
 
 void RenderUI(AppState& s);
