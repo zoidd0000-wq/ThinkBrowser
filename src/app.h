@@ -29,8 +29,8 @@ inline constexpr float kMinWinW = 680.0f;
 inline constexpr float kMinWinH = 440.0f;
 
 inline constexpr float kTabStartY = kTopbarH + 10.0f;
-inline constexpr float kTabH = 36.0f;
-inline constexpr float kTabStep = 41.0f;
+inline constexpr float kTabH = 32.0f;
+inline constexpr float kTabStep = 36.0f;
 inline constexpr float kTopAppH = 42.0f;
 inline constexpr float kTopAppGap = 6.0f;
 inline constexpr float kSidebarBottomPad = 50.0f;

@@ -161,7 +161,7 @@ float MaxSidebarScroll(const AppState& s) {
     int regCount = CountRegularTabs(s);
     DockLayout dl = ComputeDockLayout(s, topCount);
     float viewH = std::max(0.0f, s.gfx.HeightDip() - dl.regStartY - kSidebarBottomPad);
-    float contentH = float(regCount) * kTabStep + 40.0f;
+    float contentH = float(regCount) * kTabStep + kTabH + 8.0f;
     return std::max(0.0f, contentH - viewH);
 }
 
@@ -799,7 +799,7 @@ void RenderUI(AppState& s) {
             }
             RectF tr = {tabX, ry, tabW, kTabH};
             s.tabRects[i] = tr;
-            s.tabCloseRects[i] = {tr.x + tr.w - 28.0f, tr.y + 7.0f, 22.0f, 22.0f};
+            s.tabCloseRects[i] = {tr.x + tr.w - 28.0f, tr.y + (tr.h - 22.0f) * 0.5f, 22.0f, 22.0f};
 
             if ((s.drag.dropping && tab.id == s.drag.tabId)) continue;
             if (tr.y + tr.h < regClipTop || tr.y > h - kSidebarBottomPad) continue;
@@ -899,15 +899,15 @@ void RenderUI(AppState& s) {
             float u = 1.0f - std::clamp(s.clearT, 0.0f, 1.0f);
             clearEase = 1.0f - u * u * u;
         }
-        float newY = baseTabY + float(regSlotsTotal) * (1.0f - clearEase) * kTabStep + 6.0f;
-        s.btnNewTab = {tabX, newY, tabW, 28.0f};
+        float newY = baseTabY + float(regSlotsTotal) * (1.0f - clearEase) * kTabStep;
+        s.btnNewTab = {tabX, newY, tabW, kTabH};
         bool nh = allowHover && s.btnNewTab.Contains(s.mouseX, s.mouseY);
-        if (nh) s.gfx.DrawSquircle(s.btnNewTab.x, s.btnNewTab.y, s.btnNewTab.w, s.btnNewTab.h, 9.5f, HexRGBA(0x1C1C1C, 255));
-        uint32_t ncol = nh ? HexRGBA(0xD8D8D8, 255) : HexRGBA(0x787878, 255);
-        s.gfx.DrawSvg(kSvgPlus, 24.0f, s.btnNewTab.x + 14.0f, s.btnNewTab.y + 8.0f, 12.0f, 1.8f, ncol);
-        s.gfx.PushClip(s.btnNewTab.x + 33.0f, s.btnNewTab.y, std::max(10.0f, s.btnNewTab.w - 40.0f), s.btnNewTab.h);
-        s.gfx.DrawText(L"New tab", s.btnNewTab.x + 33.0f, s.btnNewTab.y, 10000.0f, s.btnNewTab.h,
-                       12.5f, ncol, FontWeight::Regular);
+        if (nh) s.gfx.DrawSquircle(s.btnNewTab.x, s.btnNewTab.y, s.btnNewTab.w, s.btnNewTab.h, 11.5f, HexRGBA(0x1C1C1C, 255));
+        uint32_t ncol = nh ? HexRGBA(0xCCCCCC, 255) : HexRGBA(0x8E8E8E, 255);
+        s.gfx.DrawSvg(kSvgPlus, 24.0f, s.btnNewTab.x + 10.5f, s.btnNewTab.y + (s.btnNewTab.h - 17.0f) * 0.5f, 17.0f, 1.7f, ncol);
+        s.gfx.PushClip(s.btnNewTab.x + 35.0f, s.btnNewTab.y, std::max(10.0f, s.btnNewTab.w - 42.0f), s.btnNewTab.h);
+        s.gfx.DrawText(L"New tab", s.btnNewTab.x + 35.0f, s.btnNewTab.y, 10000.0f, s.btnNewTab.h,
+                       13.5f, ncol, FontWeight::Regular);
         s.gfx.PopClip();
         {
             float nTop = std::max(s.btnNewTab.y, regClipTop);
