@@ -587,14 +587,6 @@ void RenderUI(AppState& s) {
         if (s.dockAnimH > 2.0f) {
             s.gfx.PushClip(0.0f, kTopbarH, s.sidebarW, std::max(0.0f, dl.regStartY - kTopbarH));
 
-            if (s.drag.active && s.drag.inDock) {
-                RectF slotR = GetTopAppSlotRect(dl, s.drag.targetSlot);
-                uint8_t slotAlpha = uint8_t(std::clamp(s.dockAnimH / std::max(1.0f, dl.targetDockH), 0.0f, 1.0f) * 210.0f);
-                s.gfx.DrawSquircle(slotR.x, slotR.y, slotR.w, slotR.h, 12.0f * 1.24f,
-                                   HexRGBA(0x18181B, uint8_t(slotAlpha * 0.7f)),
-                                   HexRGBA(0x3D3D45, slotAlpha), 1.0f, 4.2f, 6.0f);
-            }
-
             int topSlot = 0;
             for (int i = 0; i < int(s.tabs.size()); ++i) {
                 const auto& tab = s.tabs[i];
@@ -721,14 +713,6 @@ void RenderUI(AppState& s) {
 
         int regCount = CountRegularTabs(s, dragExclude);
         int regSlotsTotal = regCount + ((s.drag.active && !s.drag.inDock) ? 1 : 0);
-
-        if (s.drag.active && !s.drag.inDock) {
-            float gy = baseTabY + float(s.drag.targetSlot) * kTabStep;
-            if (gy + kTabH >= regClipTop && gy <= h - kSidebarBottomPad) {
-                s.gfx.DrawSquircle(tabX, gy, tabW, kTabH, 11.5f * 1.24f,
-                                   HexRGBA(0x161618, 160), HexRGBA(0x333339, 190), 1.0f, 4.2f, 6.0f);
-            }
-        }
 
         int regSlot = 0;
         for (int i = 0; i < int(s.tabs.size()); ++i) {
