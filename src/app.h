@@ -233,6 +233,15 @@ struct AppState {
     float sidebarAnimTarget = kDefaultSidebarW;
     float sidebarAnimT = 1.0f;
     float sidebarScrollY = 0.0f;
+    float sidebarScrollTarget = 0.0f;
+    bool scrollAnimActive = false;
+    float scrollbarAlpha = 0.0f;
+    float scrollIdle = 10.0f;
+    bool draggingScrollbar = false;
+    float scrollbarGrabOff = 0.0f;
+    float listClipTop = 0.0f;
+    RectF scrollThumb = {};
+    RectF scrollTrack = {};
 
     bool draggingSplitter = false;
     float splitterGrabOffset = 0.0f;

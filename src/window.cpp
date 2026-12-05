@@ -433,7 +433,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         return 0;
     case WM_MOUSELEAVE:
-        if (s && !s->draggingSplitter && !s->drag.active && !s->draggingText) {
+        if (s && !s->draggingSplitter && !s->draggingScrollbar && !s->drag.active && !s->draggingText) {
             s->mouseX = -1000.0f;
             s->mouseY = -1000.0f;
             s->needsRedraw = true;
@@ -479,10 +479,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         break;
     case WM_MOUSEWHEEL:
-        if (s && s->sidebarOpen && s->mouseX < s->sidebarW) {
+        if (s && s->sidebarOpen && s->mouseX < s->sidebarW && s->mouseY >= kTopbarH) {
             short delta = GET_WHEEL_DELTA_WPARAM(wParam);
-            s->sidebarScrollY -= (delta / 120.0f) * 34.0f;
+            s->sidebarScrollTarget -= (delta / 120.0f) * 64.0f;
+            s->scrollIdle = 0.0f;
             ClampSidebarScroll(*s);
+            s->scrollAnimActive = true;
             s->needsRedraw = true;
         }
         return 0;
@@ -505,9 +507,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
             s->mouseX = GET_X_LPARAM(lParam) / s->dpiScale;
             s->mouseY = GET_Y_LPARAM(lParam) / s->dpiScale;
             s->needsRedraw = true;
-            if (!s->draggingSplitter && !s->drag.active && !s->draggingText) {
+            if (!s->draggingSplitter && !s->draggingScrollbar && !s->drag.active && !s->draggingText) {
                 TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, hwnd, 0};
                 TrackMouseEvent(&tme);
+            }
+            if (s->draggingScrollbar) {
+                SetScrollFromThumbY(*s, s->mouseY - s->scrollbarGrabOff);
+                s->scrollAnimActive = true;
             }
             if (s->draggingSplitter) {
                 float maxW = MaxSidebarW(s->gfx.WidthDip());
@@ -592,6 +598,21 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 return 0;
             }
 
+            if (s->scrollbarAlpha > 0.3f && s->scrollTrack.h > 0.0f &&
+                s->scrollTrack.Contains(s->mouseX, s->mouseY)) {
+                if (!s->scrollThumb.Contains(s->mouseX, s->mouseY)) {
+                    SetScrollFromThumbY(*s, s->mouseY - s->scrollThumb.h * 0.5f);
+                    s->scrollbarGrabOff = s->scrollThumb.h * 0.5f;
+                } else {
+                    s->scrollbarGrabOff = s->mouseY - s->scrollThumb.y;
+                }
+                s->draggingScrollbar = true;
+                s->scrollIdle = 0.0f;
+                s->scrollAnimActive = true;
+                SetCapture(hwnd);
+                return 0;
+            }
+
             if (s->btnSidebar.Contains(s->mouseX, s->mouseY)) {
                 ToggleSidebar(*s);
                 return 0;
@@ -611,6 +632,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
             if (s->mouseX < s->sidebarW && s->mouseY >= kTopbarH && s->mouseY <= s->gfx.HeightDip() - kSidebarBottomPad) {
                 for (int i = 0; i < int(s->tabRects.size()); ++i) {
+                    if (!s->tabs[i].isTopApp && s->mouseY < s->listClipTop) continue;
                     if (!s->tabs[i].isTopApp && s->tabCloseRects[i].Contains(s->mouseX, s->mouseY)) {
                         CloseTab(*s, i);
                         return 0;
@@ -680,6 +702,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
                 s->draggingSplitter = false;
                 ReleaseCapture();
             }
+            if (s->draggingScrollbar) {
+                s->draggingScrollbar = false;
+                s->scrollIdle = 0.0f;
+                s->scrollAnimActive = true;
+                ReleaseCapture();
+            }
             if (s->drag.candidate || s->drag.active) {
                 if (s->drag.active) {
                     CommitTabDrop(*s);
@@ -698,6 +726,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_CAPTURECHANGED:
         if (s) {
             s->draggingSplitter = false;
+            s->draggingScrollbar = false;
             s->draggingText = false;
             if (s->drag.active) CommitTabDrop(*s);
             else s->drag.candidate = false;

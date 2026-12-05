@@ -68,6 +68,15 @@ uint32_t FadeColor(uint32_t c, float k) {
     return (c & 0x00FFFFFFu) | (uint32_t(std::roundf(a)) << 24);
 }
 
+bool ScrollbarWanted(const AppState& s) {
+    if (!s.sidebarOpen || s.sidebarW <= kSidebarCollapsedW + 40.0f) return false;
+    if (MaxSidebarScroll(s) < 0.5f) return false;
+    if (s.draggingScrollbar || s.scrollIdle < 0.9f) return true;
+    float h = s.gfx.HeightDip();
+    return s.mouseX >= 0.0f && s.mouseX < s.sidebarW &&
+           s.mouseY >= s.listClipTop && s.mouseY <= h - kSidebarBottomPad;
+}
+
 constexpr float kClearDur = 0.36f;
 
 float ClearExitProgress(const AppState& s, int regIdx, int regTotal) {
@@ -157,7 +166,41 @@ float MaxSidebarScroll(const AppState& s) {
 }
 
 void ClampSidebarScroll(AppState& s) {
-    s.sidebarScrollY = std::clamp(s.sidebarScrollY, 0.0f, MaxSidebarScroll(s));
+    float mx = MaxSidebarScroll(s);
+    s.sidebarScrollTarget = std::clamp(s.sidebarScrollTarget, 0.0f, mx);
+    s.sidebarScrollY = std::max(0.0f, s.sidebarScrollY);
+    if (s.sidebarScrollY != s.sidebarScrollTarget) s.scrollAnimActive = true;
+}
+
+void StepScrollAnim(AppState& s, float dt) {
+    s.scrollIdle += dt;
+    if (s.draggingScrollbar) {
+        s.sidebarScrollY = s.sidebarScrollTarget;
+    } else {
+        float k = 1.0f - std::exp(-dt * 20.0f);
+        s.sidebarScrollY += (s.sidebarScrollTarget - s.sidebarScrollY) * k;
+        if (std::fabs(s.sidebarScrollTarget - s.sidebarScrollY) < 0.15f) {
+            s.sidebarScrollY = s.sidebarScrollTarget;
+        }
+    }
+    float aT = ScrollbarWanted(s) ? 1.0f : 0.0f;
+    float ka = 1.0f - std::exp(-dt * (aT > s.scrollbarAlpha ? 16.0f : 7.0f));
+    s.scrollbarAlpha += (aT - s.scrollbarAlpha) * ka;
+    if (std::fabs(aT - s.scrollbarAlpha) < 0.01f) s.scrollbarAlpha = aT;
+    s.scrollAnimActive = (s.sidebarScrollY != s.sidebarScrollTarget) ||
+                         (s.scrollbarAlpha != aT) || (s.scrollIdle < 0.9f);
+    s.needsRedraw = true;
+}
+
+void SetScrollFromThumbY(AppState& s, float thumbTopY) {
+    float mx = MaxSidebarScroll(s);
+    float range = s.scrollTrack.h - s.scrollThumb.h;
+    if (mx <= 0.0f || range <= 1.0f) return;
+    float ratio = std::clamp((thumbTopY - s.scrollTrack.y) / range, 0.0f, 1.0f);
+    s.sidebarScrollTarget = ratio * mx;
+    s.sidebarScrollY = s.sidebarScrollTarget;
+    s.scrollIdle = 0.0f;
+    s.needsRedraw = true;
 }
 
 void EnsureActiveTabVisible(AppState& s) {
@@ -172,8 +215,9 @@ void EnsureActiveTabVisible(AppState& s) {
     float viewH = std::max(0.0f, s.gfx.HeightDip() - dl.regStartY - kSidebarBottomPad);
     float top = float(regIdx) * kTabStep;
     float bot = top + kTabH;
-    if (top < s.sidebarScrollY) s.sidebarScrollY = top;
-    else if (bot > s.sidebarScrollY + viewH) s.sidebarScrollY = bot - viewH;
+    if (top < s.sidebarScrollTarget) s.sidebarScrollTarget = top;
+    else if (bot > s.sidebarScrollTarget + viewH) s.sidebarScrollTarget = bot - viewH;
+    s.scrollIdle = 0.0f;
     ClampSidebarScroll(s);
 }
 
@@ -403,11 +447,10 @@ void StepTabAnimations(AppState& s, float dt) {
     float sideOriginX = s.sidebarW - s.sidebarExpandedW;
     float tabX = sideOriginX + kSidebarPad;
     float tabW = std::max(40.0f, s.sidebarExpandedW - kSidebarPad * 2.0f);
-    float baseTabY = dl.regStartY - s.sidebarScrollY;
-
     int topSlotIdx = 0;
     int regSlotIdx = 0;
     RectF dropTargetRect = {};
+    float dropScrollAdj = 0.0f;
 
     for (int i = 0; i < int(s.tabs.size()); ++i) {
         const auto& tab = s.tabs[i];
@@ -424,9 +467,12 @@ void StepTabAnimations(AppState& s, float dt) {
         } else {
             if (s.drag.active && !s.drag.inDock && regSlotIdx == s.drag.targetSlot) ++regSlotIdx;
             tx = tabX;
-            ty = baseTabY + float(regSlotIdx++) * kTabStep;
+            ty = dl.regStartY + float(regSlotIdx++) * kTabStep;
             tw = tabW;
-            if (s.drag.dropping && tab.id == s.drag.tabId) dropTargetRect = {tx, ty, tabW, kTabH};
+            if (s.drag.dropping && tab.id == s.drag.tabId) {
+                dropTargetRect = {tx, ty - s.sidebarScrollY, tabW, kTabH};
+                dropScrollAdj = s.sidebarScrollY;
+            }
         }
 
         auto& vis = s.tabVis[tab.id];
@@ -471,6 +517,26 @@ void StepTabAnimations(AppState& s, float dt) {
     if (s.drag.active) {
         moving = true;
         UpdateDragTarget(s);
+        if (!s.drag.inDock) {
+            float listTop = std::max(kTopbarH, dl.regStartY - 2.0f);
+            float listBot = s.gfx.HeightDip() - kSidebarBottomPad;
+            const float edge = 44.0f;
+            float dir = 0.0f;
+            float k = 0.0f;
+            if (s.mouseY < listTop + edge) {
+                k = std::clamp((listTop + edge - s.mouseY) / edge, 0.0f, 1.0f);
+                dir = -1.0f;
+            } else if (s.mouseY > listBot - edge) {
+                k = std::clamp((s.mouseY - (listBot - edge)) / edge, 0.0f, 1.0f);
+                dir = 1.0f;
+            }
+            if (dir != 0.0f && MaxSidebarScroll(s) > 0.5f) {
+                float speed = 90.0f * k + 620.0f * k * k;
+                s.sidebarScrollTarget = std::clamp(s.sidebarScrollTarget + dir * speed * dt, 0.0f, MaxSidebarScroll(s));
+                s.sidebarScrollY = s.sidebarScrollTarget;
+                s.scrollIdle = 0.0f;
+            }
+        }
         float targetMorph = s.drag.inDock ? 1.0f : 0.0f;
         StepSpring(s.drag.morph, s.drag.vmorph, targetMorph, 30.0f, 0.88f, dt);
         StepSpring(s.drag.lift, s.drag.vlift, 1.0f, 30.0f, 0.85f, dt);
@@ -514,7 +580,7 @@ void StepTabAnimations(AppState& s, float dt) {
             if (posDone && morphDone) {
                 auto& vis = s.tabVis[tab.id];
                 vis.x = dropTargetRect.x;
-                vis.y = dropTargetRect.y;
+                vis.y = dropTargetRect.y + dropScrollAdj;
                 vis.w = dropTargetRect.w;
                 vis.vx = vis.vy = vis.vw = 0.0f;
                 vis.glow = 0.0f;
@@ -572,6 +638,8 @@ void RenderUI(AppState& s) {
     s.tabCloseRects.assign(s.tabs.size(), {});
     s.btnClear = {};
     s.clearZone = {};
+    s.scrollTrack = {};
+    s.scrollThumb = {};
     s.clearHoverTarget = s.clearing || s.clearRevealed;
     s.clearInZone = false;
     if (s.sidebarW > kSidebarCollapsedW + 2.0f) {
@@ -704,6 +772,7 @@ void RenderUI(AppState& s) {
         }
 
         float regClipTop = std::max(kTopbarH, dl.regStartY - 2.0f);
+        s.listClipTop = regClipTop;
         float listClipH = std::max(0.0f, h - regClipTop - kSidebarBottomPad);
         s.gfx.PushClip(0.0f, regClipTop, s.sidebarW, listClipH);
 
@@ -726,7 +795,7 @@ void RenderUI(AppState& s) {
             float ry = baseTabY + float(regSlot++) * kTabStep;
             auto vit = s.tabVis.find(tab.id);
             if (vit != s.tabVis.end() && vit->second.init) {
-                ry = vit->second.y;
+                ry = vit->second.y - s.sidebarScrollY;
             }
             RectF tr = {tabX, ry, tabW, kTabH};
             s.tabRects[i] = tr;
@@ -840,6 +909,37 @@ void RenderUI(AppState& s) {
         s.gfx.DrawText(L"New tab", s.btnNewTab.x + 33.0f, s.btnNewTab.y, 10000.0f, s.btnNewTab.h,
                        12.5f, ncol, FontWeight::Regular);
         s.gfx.PopClip();
+        {
+            float nTop = std::max(s.btnNewTab.y, regClipTop);
+            float nBot = std::min(s.btnNewTab.y + s.btnNewTab.h, h - kSidebarBottomPad);
+            if (nBot > nTop) {
+                s.btnNewTab.y = nTop;
+                s.btnNewTab.h = nBot - nTop;
+            } else {
+                s.btnNewTab = {};
+            }
+        }
+
+        float maxScr = MaxSidebarScroll(s);
+        if (s.scrollbarAlpha > 0.01f && maxScr > 0.5f && s.sidebarW > kSidebarCollapsedW + 40.0f) {
+            float trackY = regClipTop + 4.0f;
+            float trackH = std::max(20.0f, listClipH - 8.0f);
+            float contentH = listClipH + maxScr;
+            float thumbH = std::clamp(trackH * listClipH / contentH, 32.0f, trackH);
+            float ratio = std::clamp(s.sidebarScrollY / maxScr, 0.0f, 1.0f);
+            float thumbY = trackY + (trackH - thumbH) * ratio;
+            float zoneX = s.sidebarW - 12.0f;
+            s.scrollTrack = {zoneX, trackY, 7.0f, trackH};
+            s.scrollThumb = {zoneX, thumbY, 7.0f, thumbH};
+            bool thumbHot = s.draggingScrollbar ||
+                            (s.scrollbarAlpha > 0.3f && !s.drag.active && s.scrollThumb.Contains(s.mouseX, s.mouseY));
+            float bw = thumbHot ? 4.0f : 3.0f;
+            uint32_t base = s.draggingScrollbar ? HexRGBA(0x7A7A84, 255)
+                          : thumbHot ? HexRGBA(0x5E5E68, 255)
+                                     : HexRGBA(0x44444B, 255);
+            s.gfx.DrawSquircle(s.sidebarW - 8.5f - bw * 0.5f, thumbY, bw, thumbH, bw * 0.5f,
+                               FadeColor(base, s.scrollbarAlpha));
+        }
 
         s.gfx.PopClip();
 
@@ -1055,5 +1155,9 @@ void RenderUI(AppState& s) {
                      (s.clearInZone && !s.clearRevealed) ||
                      (!s.clearInZone && (s.clearRevealed || s.clearIntent > 0.0f));
     if (clearWork) s.clearAnimActive = true;
+    if (s.sidebarScrollY != s.sidebarScrollTarget || s.scrollIdle < 0.9f ||
+        s.scrollbarAlpha != (ScrollbarWanted(s) ? 1.0f : 0.0f)) {
+        s.scrollAnimActive = true;
+    }
     s.gfx.EndFrame(true);
 }

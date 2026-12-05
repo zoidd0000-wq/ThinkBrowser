@@ -22,5 +22,7 @@ void UpdateDragTarget(AppState& s);
 void CommitTabDrop(AppState& s);
 void StepTabAnimations(AppState& s, float dt);
 void StepClearAnim(AppState& s, float dt);
+void StepScrollAnim(AppState& s, float dt);
+void SetScrollFromThumbY(AppState& s, float thumbTopY);
 
 void RenderUI(AppState& s);

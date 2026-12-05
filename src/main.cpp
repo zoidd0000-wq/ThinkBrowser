@@ -62,7 +62,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
 
     while (state.running) {
         bool animating = state.sidebarAnimating || state.tabPillMode != PillAnimMode::None ||
-                         state.tabAnimActive || state.clearAnimActive || state.drag.active || state.drag.dropping;
+                         state.tabAnimActive || state.clearAnimActive || state.scrollAnimActive || state.drag.active || state.drag.dropping;
         bool blinking = !IsIconic(state.hwnd) &&
                         !state.tabs[state.activeTab].loaded &&
                         state.addressFocused;
@@ -135,6 +135,10 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE, LPSTR, int nCmdShow) {
 
             if (state.clearAnimActive) {
                 StepClearAnim(state, float(dt));
+            }
+
+            if (state.scrollAnimActive) {
+                StepScrollAnim(state, float(dt));
             }
 
             if (state.needsRedraw) {
